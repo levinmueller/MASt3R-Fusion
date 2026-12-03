@@ -3,7 +3,7 @@ from enum import Enum
 from typing import Optional
 import lietorch
 import torch
-from mast3r_fusion.mast3r_utils import resize_img
+from mast3r_fusion.mast3r_utils import get_model_spec, resize_img
 from mast3r_fusion.config import config
 
 
@@ -138,8 +138,9 @@ class SharedStates:
         self.edges_ii = manager.list()
         self.edges_jj = manager.list()
 
-        self.feat_dim = 1024
-        self.num_patches = h * w // (16 * 16)
+        spec = get_model_spec()
+        self.feat_dim = spec["feat_dim"]
+        self.num_patches = (h // spec["patch_size"]) * (w // spec["patch_size"])
 
         # fmt:off
         # shared state for the current frame (used for reloc/visualization)
@@ -230,8 +231,9 @@ class SharedKeyframes:
         self.dtype = dtype
         self.device = device
 
-        self.feat_dim = 1024
-        self.num_patches = h * w // (16 * 16)
+        spec = get_model_spec()
+        self.feat_dim = spec["feat_dim"]
+        self.num_patches = (h // spec["patch_size"]) * (w // spec["patch_size"])
 
         # fmt:off
         self.dataset_idx = torch.zeros(buffer, device=device, dtype=torch.int).share_memory_()

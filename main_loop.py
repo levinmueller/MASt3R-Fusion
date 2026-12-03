@@ -4,7 +4,7 @@ import torch
 from mast3r_fusion.config import load_config, config, set_global_config
 from mast3r_fusion.mast3r_utils import mast3r_match_symmetric
 from mast3r_fusion.mast3r_utils import (
-    load_mast3r,
+    load_model,
     load_retriever,
     mast3r_inference_mono,
 )
@@ -68,10 +68,11 @@ if __name__ == "__main__":
     loop_path = args.loop_output
 
 
-    model = load_mast3r(device='cuda')
+    # The config selects the model
+    load_config(args.config)
+    model = load_model(device='cuda')
     model.share_memory()
     retrieval_database = load_retriever(model)
-    load_config(args.config)
     all_factors = []
 
 
@@ -429,13 +430,13 @@ if __name__ == "__main__":
                     pts = pts[mask]
                     clr = clr[mask]
 
-                    plt.scatter(pts % 512,pts // 512,s=1,c=clr,cmap='jet')
+                    plt.scatter(pts % data['uimg'].shape[1],pts // data['uimg'].shape[1],s=1,c=clr,cmap='jet')
 
                     plt.subplot(1,3,3)
                     plt.imshow(data_kkk['uimg'])
                     pts1 = np.arange(valid_match_j.shape[1])[::100]
                     pts1 =pts1[mask]
-                    plt.scatter(pts1 % 512,pts1 // 512,s=1,c=clr,cmap='jet')
+                    plt.scatter(pts1 % data['uimg'].shape[1],pts1 // data['uimg'].shape[1],s=1,c=clr,cmap='jet')
                     plt.savefig('temp/loop_%d_%d.jpg'%(i,kkk),dpi=300)
                     plt.close('all')
 
@@ -470,12 +471,12 @@ if __name__ == "__main__":
 
                     pts1 = np.arange(valid_match.shape[1])[::100]
                     pts1 =pts1[mask]
-                    plt.scatter(pts1 % 512,pts1 // 512,s=1,c=clr,cmap='jet')
+                    plt.scatter(pts1 % data['uimg'].shape[1],pts1 // data['uimg'].shape[1],s=1,c=clr,cmap='jet')
 
                     plt.subplot(1,3,3)
                     plt.imshow(data_kkk['uimg'])
 
-                    plt.scatter(pts % 512,pts // 512,s=1,c=clr,cmap='jet')
+                    plt.scatter(pts % data['uimg'].shape[1],pts // data['uimg'].shape[1],s=1,c=clr,cmap='jet')
 
                     plt.savefig('temp/loop_%d_%d_.jpg'%(i,kkk),dpi=300)
                     plt.close('all')

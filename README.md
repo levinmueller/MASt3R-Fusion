@@ -101,6 +101,44 @@ wget https://download.europe.naverlabs.com/ComputerVision/MASt3R/MASt3R_ViTLarge
 wget https://download.europe.naverlabs.com/ComputerVision/MASt3R/MASt3R_ViTLarge_BaseDecoder_512_catmlpdpt_metric_retrieval_codebook.pkl -P checkpoints/
 ```
 
+## DUNE / distilled ViT-Tiny encoder (optional)
+
+The MASt3R ViT-L encoder can be replaced by the [DUNE](https://github.com/naver/dune) ViT-B/14 encoder, or by a ViT-Tiny distilled from it, in front of a MASt3R decoder (through [REALM](https://github.com/utiasSTARS/REALM)). The model is selected by the `model` section of the config; configs without it run the original MASt3R.
+
+Install REALM in the same environment:
+```bash
+git clone --recursive https://github.com/utiasSTARS/REALM.git ../REALM
+pip install --no-build-isolation ../REALM/realm
+```
+
+Checkpoints (paths in `config/model_dune.yaml` and `config/model_dune_tiny.yaml`). The MASt3R retrieval checkpoint and codebook above are still needed, the DUNE tokens are projected to the MASt3R encoder space for the retrieval. The DUNE / REALM files that are not found in `checkpoints/` are fetched from the Hugging Face Hub ([viciopoli/REALM](https://huggingface.co/viciopoli/REALM)). A merged DUNE-MASt3R checkpoint is split into the encoder and decoder files with
+```bash
+python scripts/split_dune_mast3r.py checkpoints/<model>.pth
+```
+
+A dataset config inherits its base config and then the model one:
+```yaml
+# config/dune_euroc.yaml (DUNE), config/dune_tiny_euroc.yaml (ViT-Tiny)
+inherit: ["config/base_euroc.yaml", "config/model_dune.yaml"]
+```
+Pass it as `--config` to `main.py`, and the same one to `main_loop.py`, which reads the features saved by `main.py --save_h5`. The images are processed at 448 px (long side, multiple of 14) instead of 512; the intrinsics are rescaled accordingly.
+
+## Run on a ROS bag (V + I)
+
+ROS1 (`.bag`) and ROS2 (`.db3`, `.mcap` or the bag folder) bags are read directly, images and IMU, with [rosbags](https://gitlab.com/ternaris/rosbags) (`pip install rosbags`, no ROS installation needed). The config inherits `config/rosbag.yaml` after the base config of the sensor (IMU noise), and sets the topics; without them the first image and `sensor_msgs/Imu` topics of the bag are used:
+```yaml
+inherit: ["config/base_euroc.yaml", "config/model_dune.yaml", "config/rosbag.yaml"]
+dataset:
+  image_topic: "/camera/image_raw"
+  imu_topic: "/imu/data"
+```
+```bash
+python main.py --dataset /path/to/sequence.bag --config config/<my_bag>.yaml \
+    --calib config/<intrinsics>.yaml --result_path result.txt --save_h5 --no-viz
+python main_global_optimization.py --config config/<my_bag>.yaml --imu_path /path/to/sequence.bag ...
+```
+The camera intrinsics and `Tic` come from `--calib` as for the other datasets (the `camera_info` topic is not used). Images and IMU are timestamped with their header stamps, `--imu_dt` is added to the IMU ones. `--start_from`, `--end_at` and `dataset.subsample` select the images.
+
 ## Run on KITTI-360 (V + I)
 
 Download the [KITTI-360](https://www.cvlibs.net/datasets/kitti-360/index.php) datasets (we use ``Perspective Images for Train & Val (128G)'' for the evaluation). 

@@ -1,0 +1,9 @@
+inherit: "config/model_dune.yaml"
+
+# As model_dune.yaml with the DUNE ViT-B/14 encoder (86M parameters) replaced by
+# the distilled grayscale ViT-Tiny (6.3M)
+model:
+  student_checkpoint: "checkpoints/lunar/best.pth"
+  realm:
+    # Same decoder as config/my_dune_tiny.yaml of mast3r-slam-dune
+    pretrained_head: "checkpoints/my_dune_model_head.pth"

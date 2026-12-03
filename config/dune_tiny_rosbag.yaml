@@ -1,0 +1,3 @@
+# As config/dune_rosbag.yaml (bag, topics and calibration are set there) with the
+# distilled ViT-Tiny encoder
+inherit: ["config/dune_rosbag.yaml", "config/model_dune_tiny.yaml"]

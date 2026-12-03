@@ -15,7 +15,8 @@ from mast3r_fusion.dataloader import Intrinsics, load_dataset
 import mast3r_fusion.evaluate as eval
 from mast3r_fusion.frame import Mode, SharedKeyframes, SharedStates, create_frame
 from mast3r_fusion.mast3r_utils import (
-    load_mast3r,
+    resize_img,
+    load_model,
     load_retriever,
     mast3r_inference_mono,
 )
@@ -137,11 +138,11 @@ if __name__ == "__main__":
     datetime_now = str(datetime.datetime.now()).replace(" ", "_")
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dataset", default="datasets/tum/rgbd_dataset_freiburg1_desk")
+    parser.add_argument("--dataset", default=None, help="Defaults to dataset.path of the config")
     parser.add_argument("--config", default="config/base.yaml")
     parser.add_argument("--save-as", default="default")
     parser.add_argument("--no-viz", action="store_true")
-    parser.add_argument("--calib", default="config/intrinsics_zyx.yaml")
+    parser.add_argument("--calib", default=None, help="Defaults to dataset.calib of the config")
     parser.add_argument("--imu_path", default="")
     parser.add_argument("--imu_dt", type = float, default=-0.0)
     parser.add_argument("--stamp_path", default="")
@@ -153,6 +154,14 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
     load_config(args.config)
+    # Not given on the command line: from the config, then the previous defaults
+    if args.dataset is None:
+        args.dataset = config["dataset"].get("path") or "datasets/tum/rgbd_dataset_freiburg1_desk"
+    if args.calib is None:
+        args.calib = config["dataset"].get("calib") or "config/intrinsics_rosbag.yaml"
+    # The IMU of a ROS bag is read from the bag itself unless given separately
+    if config["ms_opt"]["imu_format"] == "rosbag" and not args.imu_path:
+        args.imu_path = args.dataset
 
 
     if args.save_h5:
@@ -169,6 +178,11 @@ if __name__ == "__main__":
     if args.calib and config["use_calib"]:
         with open(args.calib, "r") as f:
             intrinsics = yaml.load(f, Loader=yaml.SafeLoader)
+        if intrinsics.get("calibration") is None:
+            # ROS bags: intrinsics from the camera_info topic of the images
+            if not hasattr(dataset, "read_camera_info"):
+                raise ValueError(f"No calibration in {args.calib}")
+            intrinsics.update(dataset.read_camera_info())
         config["use_calib"] = True
         dataset.use_calibration = True
         dataset.camera_intrinsics = Intrinsics.from_calib(
@@ -179,7 +193,10 @@ if __name__ == "__main__":
             False, intrinsics.get("model","pinhole"), intrinsics.get("scale",1), intrinsics.get("height_new",None)
         )
     if not (intrinsics.get("height_new",None) is None):
-        h = intrinsics.get("height_new",None) * w // intrinsics["width"]
+        # Shape of the frames made from the images remapped to height_new
+        h, w = resize_img(
+            np.zeros((intrinsics["height_new"], intrinsics["width"], 3)), dataset.img_size
+        )["img"].shape[-2:]
 
     keyframes = SharedKeyframes(manager, h, w)
     states = SharedStates(manager, h, w)
@@ -191,7 +208,7 @@ if __name__ == "__main__":
         )
         viz.start()
 
-    model = load_mast3r(device=device)
+    model = load_model(device=device)
     model.share_memory()
 
     has_calib = dataset.has_calib()

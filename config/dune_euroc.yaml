@@ -1,0 +1,2 @@
+# EuRoC with DUNE + MASt3R decoder. For another dataset, replace the base config
+inherit: ["config/base_euroc.yaml", "config/model_dune.yaml", "config/rosbag.yaml"]

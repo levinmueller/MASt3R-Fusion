@@ -1,0 +1,36 @@
+# DUNE ViT-B/14 encoder + MASt3R decoder (through REALM) in place of MASt3R.
+# Not used on its own: a dataset config inherits it after its base config, see
+# config/dune_euroc.yaml
+model:
+  type: dune # mast3r (default without a model section), dune
+  img_size: 448 # DUNE is trained at 448, has to be a multiple of the patch size (14)
+  square: False # Center crop the images to a square instead of keeping the aspect ratio
+  # MASt3R retrieval model, used for loop closure and relocalization
+  retrieval_checkpoint: "checkpoints/MASt3R_ViTLarge_BaseDecoder_512_catmlpdpt_metric_retrieval_trainingfree.pth"
+  # DUNE projector mapping the tokens to the MASt3R encoder space, for the retrieval
+  retrieval_projector: "mast3r_vitlarge_16"
+  # Checkpoint of a distilled encoder that replaces the DUNE one, "" to use DUNE
+  # (see config/model_dune_tiny.yaml)
+  student_checkpoint: ""
+  # Passed to realm.REALM_creator. Files that are not found locally are fetched
+  # from the Hugging Face Hub (viciopoli/REALM)
+  realm:
+    # Full DUNE model, provides the retrieval projector
+    base_checkpoint: "checkpoints/dune_vitbase14_448_paper.pth"
+    # Encoder and decoder. For a merged DUNE-MASt3R checkpoint, split it with
+    # scripts/split_dune_mast3r.py
+    dune_checkpoint: "checkpoints/dune_vitbase14_448_paper.pth"
+    pretrained_head: "checkpoints/heads/mast3r_decoder.pth"
+    head:
+      type: "mast3r"
+      enc_embed_dim: 768
+      dec_embed_dim: 768
+      dec_depth: 12
+      dec_num_heads: 12
+      mlp_ratio: 4
+      patch_embed_size: 14
+      norm_im2_in_dec: True
+      output_mode: "pts3d+desc24"
+      head_type: "catmlp+dpt"
+      landscape_only: False
+      two_confs: True

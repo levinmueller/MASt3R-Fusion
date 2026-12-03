@@ -1,0 +1,25 @@
+# ROS bag (images + IMU) with DUNE + MASt3R decoder, everything set here:
+#   python main.py --config config/dune_rosbag.yaml --save_h5
+#   python main_loop.py --config config/dune_rosbag.yaml --h5_file data.h5 --loop_output graph_loop.pkl
+#   python main_global_optimization.py --config config/dune_rosbag.yaml --graph_path graph.pkl --loop_path graph_loop.pkl
+# --dataset, --calib and --imu_path on the command line take precedence.
+# For the distilled ViT-Tiny encoder: config/dune_tiny_rosbag.yaml
+inherit: ["config/base_euroc.yaml", "config/model_dune.yaml", "config/rosbag.yaml"]
+
+dataset:
+  # ROS1 .bag, ROS2 .db3 / .mcap or bag folder
+  path: ""
+  # Tic (camera to IMU) has to be set in this file. The intrinsics are read from
+  # the camera_info topic of the bag unless they are set there too
+  calib: "config/intrinsics_rosbag.yaml"
+  image_topic: ""
+  imu_topic: ""
+  subsample: 1 # Keep every n-th image
+
+# NOTE: the IMU noise is inherited from config/base_euroc.yaml (ADIS16448).
+# Uncomment with the values of the IMU of the bag:
+# accel_noise_sigma, gyro_noise_sigma, accel_bias_rw_sigma, gyro_bias_rw_sigma
+# ms_opt:
+#   imu_noise: [ 0.001962, 0.001028445124575, 0.00004905, 0.00000036361026075]
+# global_opt:
+#   imu_noise: [ 0.001962, 0.001028445124575, 0.00004905, 0.00000036361026075]

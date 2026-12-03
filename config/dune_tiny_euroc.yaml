@@ -1,0 +1,2 @@
+# EuRoC with the distilled ViT-Tiny encoder + MASt3R decoder
+inherit: ["config/base_euroc.yaml", "config/model_dune_tiny.yaml"]

@@ -7,3 +7,5 @@
 temp*
 thirdparty*
 evo*
+checkpoints
+**__pycache__**

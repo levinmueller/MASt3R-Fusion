@@ -2,6 +2,7 @@ import PIL
 import numpy as np
 import torch
 import einops
+import torchvision.transforms as tvf
 
 import mast3r.utils.path_to_dust3r  # noqa
 from dust3r.utils.image import ImgNorm
@@ -9,6 +10,51 @@ from mast3r.model import AsymmetricMASt3R
 from mast3r_fusion.retrieval_database import RetrievalDatabase
 from mast3r_fusion.config import config
 import mast3r_fusion.matching as matching
+
+
+ImgNormImageNet = tvf.Compose(
+    [tvf.ToTensor(), tvf.Normalize((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))]
+)
+
+
+def get_model_type():
+    # Configs without a model section run the original MASt3R
+    return config.get("model", {}).get("type", "mast3r")
+
+
+def get_model_spec():
+    """Input/feature layout of the model selected by config["model"]["type"]."""
+    model_type = get_model_type()
+    if model_type == "mast3r":
+        return dict(
+            patch_size=16,
+            feat_dim=1024,
+            img_size=512,
+            square=False,
+            img_norm=ImgNorm,
+        )
+    if model_type == "dune":
+        cfg = config["model"]
+        return dict(
+            patch_size=cfg["realm"]["head"]["patch_embed_size"],
+            feat_dim=cfg["realm"]["head"]["enc_embed_dim"],
+            img_size=cfg["img_size"],
+            square=cfg.get("square", False),
+            img_norm=ImgNormImageNet,
+        )
+    raise ValueError(f"Unknown model type: {model_type}")
+
+
+def load_model(device="cuda"):
+    """Model selected by config["model"]["type"]: the config has to be loaded first"""
+    model_type = get_model_type()
+    if model_type == "mast3r":
+        return load_mast3r(path=config.get("model", {}).get("checkpoint"), device=device)
+    if model_type == "dune":
+        from mast3r_fusion.dune_utils import load_dune
+
+        return load_dune(device=device)
+    raise ValueError(f"Unknown model type: {model_type}")
 
 
 def load_mast3r(path=None, device="cuda"):
@@ -22,12 +68,19 @@ def load_mast3r(path=None, device="cuda"):
 
 
 def load_retriever(mast3r_model, retriever_path=None, device="cuda"):
+    if retriever_path is None:
+        retriever_path = config.get("model", {}).get("retrieval_checkpoint")
     retriever_path = (
         "checkpoints/MASt3R_ViTLarge_BaseDecoder_512_catmlpdpt_metric_retrieval_trainingfree.pth"
         if retriever_path is None
         else retriever_path
     )
-    retriever = RetrievalDatabase(retriever_path, backbone=mast3r_model, device=device)
+    # DUNE tokens have to be projected to the MASt3R encoder space first
+    feat_proj = getattr(mast3r_model, "retrieval_proj", None)
+    backbone = mast3r_model if feat_proj is None else feat_proj
+    retriever = RetrievalDatabase(
+        retriever_path, backbone=backbone, feat_proj=feat_proj, device=device
+    )
     return retriever
 
 
@@ -242,29 +295,33 @@ def _resize_pil_image(img, long_edge_size):
 
 
 def resize_img(img, size, square_ok=False, return_transformation=False):
-    assert size == 224 or size == 512
+    spec = get_model_spec()
+    patch_size = spec["patch_size"]
+    assert size == 224 or size % patch_size == 0
+    square = size == 224 or spec["square"]
     # numpy to PIL format
     img = PIL.Image.fromarray(np.uint8(img * 255))
     W1, H1 = img.size
-    if size == 224:
-        # resize short side to 224 (then crop)
+    if square:
+        # resize short side to size (then crop)
         img = _resize_pil_image(img, round(size * max(W1 / H1, H1 / W1)))
     else:
-        # resize long side to 512
+        # resize long side to size
         img = _resize_pil_image(img, size)
     W, H = img.size
     cx, cy = W // 2, H // 2
-    if size == 224:
+    if square:
         half = min(cx, cy)
         img = img.crop((cx - half, cy - half, cx + half, cy + half))
     else:
-        halfw, halfh = ((2 * cx) // 16) * 8, ((2 * cy) // 16) * 8
+        halfw = ((2 * cx) // patch_size) * (patch_size // 2)
+        halfh = ((2 * cy) // patch_size) * (patch_size // 2)
         if not (square_ok) and W == H:
             halfh = 3 * halfw / 4
         img = img.crop((cx - halfw, cy - halfh, cx + halfw, cy + halfh))
 
     res = dict(
-        img=ImgNorm(img)[None],
+        img=spec["img_norm"](img)[None],
         true_shape=np.int32([img.size[::-1]]),
         unnormalized_img=np.asarray(img),
     )

@@ -7,8 +7,9 @@ import torch
 import pyrealsense2 as rs
 import yaml
 
-from mast3r_fusion.mast3r_utils import resize_img
+from mast3r_fusion.mast3r_utils import get_model_spec, resize_img
 from mast3r_fusion.config import config
+import mast3r_fusion.rosbag_utils as rosbag_utils
 
 from torchcodec.decoders import VideoDecoder
 import time
@@ -18,7 +19,7 @@ class MonocularDataset(torch.utils.data.Dataset):
         self.dtype = dtype
         self.rgb_files = []
         self.timestamps = []
-        self.img_size = 512
+        self.img_size = get_model_spec()["img_size"]
         self.camera_intrinsics = None
         self.use_calibration = config["use_calib"]
         self.save_results = True
@@ -287,6 +288,121 @@ class StampedFiles(MonocularDataset):
             for i in range(dd.shape[0]):
                 self.rgb_files.append(self.dataset_path / dd[i,1])
 
+class RosbagDataset(MonocularDataset):
+    """Images of a ROS1 (.bag) / ROS2 (.db3, .mcap or bag folder) bag, from
+    config["dataset"]["image_topic"] or the first image topic found. The calibration
+    is given with --calib, the IMU is read from the same bag with
+    ms_opt.imu_format: rosbag (see rosbag_utils.load_imu)"""
+
+    def __init__(self, dataset_path):
+        super().__init__()
+        self.dataset_path = pathlib.Path(dataset_path)
+        self.reader = rosbag_utils.open_bag(dataset_path)
+        # Prefer color / grayscale images when the bag also has e.g. depth
+        self.img_connections = rosbag_utils.find_connections(
+            self.reader,
+            rosbag_utils.IMAGE_TYPES,
+            config["dataset"].get("image_topic"),
+            avoid=["depth"],
+        )
+        if not self.img_connections:
+            raise ValueError(f"No image topic found in {self.dataset_path}")
+        # Timestamps [s] and index of the image messages used as frames
+        self.timestamps = np.array(
+            [
+                rosbag_utils.header_stamp(raw, t_bag)
+                for _, t_bag, raw in self.reader.messages(connections=self.img_connections)
+            ],
+            dtype=np.float64,
+        )
+        self.msg_idx = np.arange(len(self.timestamps))
+        self.messages, self.next_msg = None, 0
+        print(
+            f"Images: {len(self.timestamps)} messages from {self.img_connections[0].topic}, "
+            f"{self.timestamps[0]:.3f} - {self.timestamps[-1]:.3f} s"
+        )
+
+    def read_camera_info(self):
+        """width, height and calibration [fx, fy, cx, cy, distortion], as in the
+        --calib file, from the camera_info topic of the closest namespace of the
+        image topic, e.g. /cam/camera_info for /cam/image_raw/compressed"""
+        topic = self.img_connections[0].topic
+        connections = [
+            c
+            for c in self.reader.connections
+            if c.msgtype == "sensor_msgs/msg/CameraInfo"
+            and topic.startswith(c.topic.rsplit("/", 1)[0] + "/")
+        ]
+        if not connections:
+            raise ValueError(
+                f"No camera_info topic for {topic} in {self.dataset_path}: give the "
+                "intrinsics (width, height, calibration) in the --calib file"
+            )
+        connection = max(connections, key=lambda c: len(c.topic.rsplit("/", 1)[0]))
+        _, _, raw = next(self.reader.messages(connections=[connection]))
+        msg = self.reader.deserialize(raw, connection.msgtype)
+        if msg.distortion_model not in ["", "plumb_bob", "rational_polynomial"]:
+            raise ValueError(
+                f"{msg.distortion_model} distortion of {connection.topic} is not "
+                "supported: give the intrinsics in the --calib file"
+            )
+        # Named K, D in ROS1 and k, d in ROS2
+        K = np.array(getattr(msg, "K", getattr(msg, "k", None))).reshape(3, 3)
+        D = np.array(getattr(msg, "D", getattr(msg, "d", None)))
+        calib = [float(v) for v in [K[0, 0], K[1, 1], K[0, 2], K[1, 2], *D]]
+        print(f"Intrinsics from {connection.topic}: {msg.width}x{msg.height} {calib}")
+        return dict(width=int(msg.width), height=int(msg.height), calibration=calib)
+
+    def decode_img(self, msg):
+        if not hasattr(msg, "encoding"):  # CompressedImage
+            img = cv2.imdecode(msg.data, cv2.IMREAD_UNCHANGED)
+            enc = "bgr8"  # Channel order of OpenCV
+        else:
+            enc = msg.encoding.lower()
+            dtype = np.dtype(np.uint16 if "16" in enc else np.uint8)
+            dtype = dtype.newbyteorder(">" if msg.is_bigendian else "<")
+            # The step is not reliable in some bags, the channels are given by the size
+            img = np.frombuffer(msg.data, dtype).reshape(msg.height, msg.width, -1)
+        if img.dtype != np.uint8:
+            img = (img / 256).astype(np.uint8)
+        if enc.startswith("bayer"):
+            # OpenCV names the Bayer patterns from the second row, e.g. rggb is BG
+            code = {
+                "rggb": cv2.COLOR_BayerBG2RGB,
+                "bggr": cv2.COLOR_BayerRG2RGB,
+                "gbrg": cv2.COLOR_BayerGR2RGB,
+                "grbg": cv2.COLOR_BayerGB2RGB,
+            }[enc.split("_")[1][:4]]
+            return cv2.cvtColor(img, code)
+        if enc in ["yuv422", "uyvy"]:
+            return cv2.cvtColor(img, cv2.COLOR_YUV2RGB_UYVY)
+        if enc in ["yuv422_yuy2", "yuyv"]:
+            return cv2.cvtColor(img, cv2.COLOR_YUV2RGB_YUY2)
+        if img.ndim == 2 or img.shape[2] == 1:
+            return cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
+        if enc.startswith("bgr"):
+            return cv2.cvtColor(img[..., :3], cv2.COLOR_BGR2RGB)
+        return np.ascontiguousarray(img[..., :3])
+
+    def read_img(self, idx):
+        # The bag is streamed, going back restarts from the beginning
+        msg_idx = self.msg_idx[idx]
+        if self.messages is None or msg_idx < self.next_msg:
+            self.messages = self.reader.messages(connections=self.img_connections)
+            self.next_msg = 0
+        while self.next_msg <= msg_idx:
+            connection, _, raw = next(self.messages)
+            self.next_msg += 1
+        return self.decode_img(self.reader.deserialize(raw, connection.msgtype))
+
+    def subsample(self, subsample, start_from=0, end_at=-1):
+        self.timestamps = self.timestamps[start_from:end_at:subsample]
+        self.msg_idx = self.msg_idx[start_from:end_at:subsample]
+
+    def __len__(self):
+        return len(self.timestamps)
+
+
 class Intrinsics:
     def __init__(self, img_size, W, H, K_orig, K, distortion, mapx, mapy):
         self.img_size = img_size
@@ -365,6 +481,8 @@ class Intrinsics:
 
 def load_dataset(dataset_path,stamp_path = None):
     split_dataset_type = dataset_path.split("/")
+    if rosbag_utils.is_rosbag(dataset_path):
+        return RosbagDataset(dataset_path)
     if "tum" in split_dataset_type:
         return TUMDataset(dataset_path)
     # Do not require users to name the parent directory exactly "euroc".

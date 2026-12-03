@@ -5,8 +5,10 @@ import gtsam
 import gtsam_unstable
 from gtsam.symbol_shorthand import B, V, X, S, Z, C, M, G
 import mast3r_fusion.geoFunc.data_utils as data_utils
+import mast3r_fusion.rosbag_utils as rosbag_utils
 import math
 import yaml
+from mast3r_fusion.config import load_config, config, get_Tic
 from scipy.spatial.transform import Rotation
 import torch
 import mast3r_fusion.geoFunc.trans as trans
@@ -130,10 +132,10 @@ if __name__ == "__main__":
                         help="Path to the input graph pickle file")
     parser.add_argument("--loop_path", type=str, default="graph_loop_33000.pkl",
                         help="Path to the loop closure graph pickle file")
-    parser.add_argument("--calib_path", type=str, default="config/intrinsics_0412.yaml",
-                        help="Path to calibration file")
-    parser.add_argument("--imu_path", type=str, default="/mnt/d/Data/0412_full/adis_imu.txt",
-                        help="Path to IMU data")
+    parser.add_argument("--calib_path", type=str, default=None,
+                        help="Path to calibration file, defaults to dataset.calib of the config")
+    parser.add_argument("--imu_path", type=str, default=None,
+                        help="Path to IMU data, defaults to dataset.path of the config for ROS bags")
     parser.add_argument("--imu_dt", type=float, default=0.00,
                         help="IMU time offset")
     parser.add_argument("--enable_gnss", action="store_true",
@@ -161,9 +163,16 @@ if __name__ == "__main__":
     ENABLE_GNSS = args.enable_gnss
     RESULT_PATH = args.result_path
 
-    config = yaml.load(open(CONFIG_PATH,'rt'), Loader=yaml.SafeLoader)
+    # Resolves the inherited configs
+    load_config(CONFIG_PATH)
+    # Not given on the command line: from the config, then the previous defaults
+    if CALIB_PATH is None:
+        CALIB_PATH = config["dataset"].get("calib") or "config/intrinsics_0412.yaml"
+    if args.imu_path is None:
+        is_bag = config["ms_opt"]["imu_format"] == "rosbag"
+        args.imu_path = (config["dataset"].get("path") if is_bag else None) or "/mnt/d/Data/0412_full/adis_imu.txt"
     calib = yaml.load(open(CALIB_PATH,'rt'), Loader=yaml.SafeLoader)
-    Tic = np.copy(calib['Tic'])
+    Tic = get_Tic(calib, CALIB_PATH)
 
     all_gnss = np.array([])
     if ENABLE_GNSS:
@@ -193,6 +202,10 @@ if __name__ == "__main__":
         # data.csv: timestamp[ns], wx, wy, wz [rad/s], ax, ay, az [m/s^2]
         all_imu = np.loadtxt(args.imu_path, delimiter=',', comments='#', ndmin=2)
         imu_pool = data_utils.IMUPool(all_imu[:, :7], degree=False, dt=imu_dt)
+    elif config['ms_opt']['imu_format'] == 'rosbag':
+        # --imu_path is the bag
+        all_imu = rosbag_utils.load_imu(args.imu_path, config["dataset"].get("imu_topic"))
+        imu_pool = data_utils.IMUPool(all_imu, degree=False, dt=imu_dt)
     else:
         raise ValueError(f"Unsupported IMU format: {config['ms_opt']['imu_format']}")
     

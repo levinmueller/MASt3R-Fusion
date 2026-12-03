@@ -1,6 +1,6 @@
 import lietorch
 import torch
-from mast3r_fusion.config import config
+from mast3r_fusion.config import config, get_Tic
 from mast3r_fusion.frame import SharedKeyframes
 from mast3r_fusion.geometry import (
     constrain_points_to_ray,
@@ -15,6 +15,7 @@ from gtsam.symbol_shorthand import B, V, X, S, Z, C
 from scipy.spatial.transform import Rotation
 import mast3r_fusion.geoFunc.trans as trans
 import mast3r_fusion.geoFunc.data_utils as data_utils
+import mast3r_fusion.rosbag_utils as rosbag_utils
 import os
 import math
 import time
@@ -156,7 +157,7 @@ class FactorGraph:
         calib = yaml.load(open(args.calib,'rt'), Loader=yaml.SafeLoader)
         self.poses_ref = {}
         self.poses_stamps = {}
-        self.Tic = np.copy(calib['Tic'])
+        self.Tic = get_Tic(calib, args.calib)
         self.wTcs           = []
         self.ss             = []
         self.vs             = []
@@ -229,6 +230,10 @@ class FactorGraph:
             # data.csv: timestamp[ns], wx, wy, wz [rad/s], ax, ay, az [m/s^2]
             all_imu = np.loadtxt(args.imu_path, delimiter=',', comments='#', ndmin=2)
             self.imu_pool = data_utils.IMUPool(all_imu[:, :7], degree=False, dt=args.imu_dt)
+        elif config['ms_opt']['imu_format'] == 'rosbag':
+            # --imu_path is the bag (main.py defaults it to --dataset)
+            all_imu = rosbag_utils.load_imu(args.imu_path, config["dataset"].get("imu_topic"))
+            self.imu_pool = data_utils.IMUPool(all_imu, degree=False, dt=args.imu_dt)
         else:
             raise ValueError(f"Unsupported IMU format: {config['ms_opt']['imu_format']}")
 
@@ -441,14 +446,14 @@ class FactorGraph:
                 pts = pts[mask]
                 clr = clr[mask]
 
-                plt.scatter(pts % 512,pts // 512,s=0.7,c=clr,cmap='jet')
+                plt.scatter(pts % self.frames.w,pts // self.frames.w,s=0.7,c=clr,cmap='jet')
                 plt.gca().tick_params(labelbottom=False, labelleft=False)
 
                 plt.subplot(2,1,2)
                 plt.imshow(self.frames[self.jj[iiii].item()].uimg)
                 pts1 = np.arange(self.valid_match_j.shape[1])[::100]
                 pts1 =pts1[mask]
-                plt.scatter(pts1 % 512,pts1 // 512,s=0.7,c=clr,cmap='jet')
+                plt.scatter(pts1 % self.frames.w,pts1 // self.frames.w,s=0.7,c=clr,cmap='jet')
                 plt.gca().tick_params(labelbottom=False, labelleft=False)
                 plt.tight_layout()
                 plt.savefig('temp/%d_%d.jpg'%(self.ii[iiii].item(),self.jj[iiii].item()))

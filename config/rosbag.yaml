@@ -1,0 +1,12 @@
+# ROS bag input (ROS1 .bag, ROS2 .db3 / .mcap or bag folder, given as --dataset):
+# inherited after the base config of the sensor, e.g.
+#   inherit: ["config/base_euroc.yaml", "config/model_dune.yaml", "config/rosbag.yaml"]
+# The camera intrinsics and Tic are still given with --calib, and the IMU noise
+# (ms_opt.imu_noise, global_opt.imu_noise) by the base config
+dataset:
+  image_topic: "/navcam/left/synced/image_raw" # sensor_msgs/Image or CompressedImage, the first one found if null
+  imu_topic: "/vn100/vectornav/imu" # sensor_msgs/Imu, the first one found if null
+
+ms_opt:
+  # IMU read from the bag given as --imu_path (main.py: --dataset by default)
+  imu_format: rosbag

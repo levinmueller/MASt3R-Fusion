@@ -7,8 +7,11 @@ from asmk import io_helpers
 
 
 class RetrievalDatabase(Retriever):
-    def __init__(self, modelname, backbone=None, device="cuda"):
+    def __init__(self, modelname, backbone=None, feat_proj=None, device="cuda"):
         super().__init__(modelname, backbone, device)
+
+        # Optional mapping from the frame features to the MASt3R encoder space
+        self.feat_proj = feat_proj
 
         self.ivf_builder = self.asmk.create_ivf_builder()
 
@@ -24,6 +27,9 @@ class RetrievalDatabase(Retriever):
     # Mirrors forward_local in extract_local_features from retrieval/model.py
     def prep_features(self, backbone_feat):
         retrieval_model = self.model
+
+        if self.feat_proj is not None:
+            backbone_feat = self.feat_proj(backbone_feat)
 
         # extract_features_and_attention without the encoding!
         backbone_feat_prewhitened = retrieval_model.prewhiten(backbone_feat)
